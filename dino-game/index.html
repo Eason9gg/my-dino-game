@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>看似普通卻不普通的小恐龍</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #f7f7f7;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+            width: 800px;
+            height: 400px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            border-radius: 8px;
+            background: #fff;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border-radius: 8px;
+        }
+        .ui-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(255, 255, 255, 0.85);
+            border-radius: 8px;
+            z-index: 10;
+        }
+        h1 {
+            color: #535353;
+            margin-bottom: 20px;
+            font-size: 32px;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.1);
+        }
+        button {
+            padding: 12px 28px;
+            font-size: 18px;
+            font-weight: bold;
+            color: white;
+            background-color: #535353;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+        }
+        button:hover {
+            background-color: #333;
+            transform: scale(1.05);
+        }
+        button:active {
+            transform: scale(0.95);
+        }
+        .hidden {
+            display: none !important;
+        }
+        #statusText {
+            font-size: 24px;
+            color: #d9534f;
+            margin-bottom: 15px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <div id="startScreen" class="ui-screen">
+        <h1>看似普通卻不普通的小恐龍</h1>
+        <button id="startBtn">開始遊戲</button>
+    </div>
+
+    <div id="endScreen" class="ui-screen hidden">
+        <div id="statusText">遊戲結束</div>
+        <button id="restartBtn">再玩一次</button>
+    </div>
+
+    <canvas id="gameCanvas" width="1600" height="800"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const startScreen = document.getElementById('startScreen');
+const endScreen = document.getElementById('endScreen');
+const startBtn = document.getElementById('startBtn');
+const restartBtn = document.getElementById('restartBtn');
+const statusText = document.getElementById('statusText');
+
+// 遊戲狀態
+let gameState = 'START'; 
+let score = 0;
+let gameSpeed = 7;
+let obstacleTimer = 0;
+let bulletTimer = 0;
+
+const GRAVITY = 0.6;
+
+// 物件定義 - 小恐龍在正中間
+let dino = {
+    x: 770, 
+    y: 600,
+    baseY: 600,
+    width: 60,
+    height: 90,
+    normalHeight: 90,
+    duckHeight: 50,
+    vy: 0,
+    jumpForce: -15,
+    doubleJumpForce: -13,
+    isJumping: false,
+    jumpCount: 0,
+    isDucking: false,
+    update: function() {
+        this.vy += GRAVITY;
+        this.y += this.vy;
+
+        if (this.y >= this.baseY + (this.isDucking ? (this.normalHeight - this.duckHeight) : 0)) {
+            this.y = this.baseY + (this.isDucking ? (this.normalHeight - this.duckHeight) : 0);
+            this.vy = 0;
+            this.isJumping = false;
+            this.jumpCount = 0;
+        }
+    },
+    draw: function() {
+        ctx.fillStyle = '#535353';
+        let currentHeight = this.isDucking ? this.duckHeight : this.normalHeight;
+        ctx.fillRect(this.x, this.y, this.width, currentHeight);
+        
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(this.x + this.width - 15, this.y + 15, 6, 6);
+    }
+};
+
+let obstacles = [];
+let bullets = [];
+
+const keys = {};
+window.addEventListener('keydown', function(e) {
+    keys[e.code] = true;
+    if (gameState !== 'PLAYING') return;
+
+    if (e.code === 'Space') {
+        e.preventDefault();
+        if (!dino.isJumping) {
+            dino.vy = dino.jumpForce;
+            dino.isJumping = true;
+            dino.jumpCount = 1;
+            triggerCactusTrap(); 
+        } else if (dino.jumpCount === 1) {
+            dino.vy = dino.doubleJumpForce;
+            dino.jumpCount = 2;
+        }
+    }
+    
+    if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        if (!dino.isJumping) {
+            dino.isDucking = true;
+        }
+    }
+});
+
+window.addEventListener('keyup', function(e) {
+    keys[e.code] = false;
+    if (e.code === 'ArrowDown') {
+        dino.isDucking = false;
+    }
+});
+
+function triggerCactusTrap() {
+    obstacles.forEach(obs => {
+        if (obs.type === 'cactus' && obs.behavior === 'trap_landing' && !obs.hasTrapped && obs.x > dino.x + 200) {
+            let bulletNearby = bullets.some(b => Math.abs(b.x - dino.x) < 300);
+            if (!bulletNearby) {
+                let t = Math.abs(dino.jumpForce / GRAVITY) * 2;
+                let landingX = dino.x + (gameSpeed * t) * 0.65; 
+                obs.x = landingX;
+                obs.hasTrapped = true;
+                obs.color = '#d9534f'; 
+            }
+        }
+    });
+}
+
+function createCactus() {
+    let height = Math.random() < 0.4 ? 70 : 100;
+    let rand = Math.random();
+    let behavior = 'normal';
+    let color = '#60b044';
+    
+    if (rand < 0.333) {
+        behavior = 'normal';       
+    } else if (rand < 0.666) {
+        behavior = 'trap_grow';     
+    } else {
+        behavior = 'trap_landing';  
+    }
+
+    obstacles.push({
+        type: 'cactus',
+        behavior: behavior,
+        x: canvas.width,
+        y: 690 - height,
+        width: 40,
+        height: height,
+        hasTrapped: false,
+        extended: false,
+        color: color,
+        update: function() {
+            this.x -= gameSpeed;
+
+            if (this.behavior === 'trap_grow' && !this.extended && this.x - dino.x < 350 && this.x - dino.x > 150) {
+                this.height += 45;
+                this.y -= 45;
+                this.extended = true;
+                this.color = '#e08a1e'; 
+            }
+        },
+        draw: function() {
+            ctx.fillStyle = this.color;
+            ctx.fillRect(this.x, this.y, this.width, this.height);
+            ctx.fillRect(this.x - 10, this.y + 20, 10, 15);
+            ctx.fillRect(this.x + this.width, this.y + 30, 10, 15);
+        }
+    });
+}
+
+function createPterodactyl() {
+    let heights = [460, 550, 620];
+    let spawnY = heights[Math.floor(Math.random() * heights.length)];
+    
+    obstacles.push({
+        type: 'bird',
+        x: canvas.width,
+        y: spawnY,
+        width: 60,
+        height: 40,
+        wingStatus: 0,
+        update: function() {
+            this.x -= gameSpeed * 1.15; 
+            this.wingStatus += 0.15;    
+        },
+        draw: function() {
+            ctx.fillStyle = '#9b59b6'; 
+            ctx.fillRect(this.x, this.y, this.width, this.height);
+            ctx.fillStyle = '#8e44ad';
+            let wingY = Math.sin(this.wingStatus) > 0 ? this.y - 15 : this.y + this.height;
+            ctx.fillRect(this.x + 15, wingY, 25, 15);
+        }
+    });
+}
+
+function createBullet() {
+    let spawnFromTop = Math.random() < 0.5;
+    let baseY = spawnFromTop ? 540 : 630; 
+    bullets.push({
+        x: canvas.width + 50, 
+        baseY: baseY,
+        y: baseY,
+        width: 50,          
+        height: 22,         
+        speed: gameSpeed * 0.95, 
+        angle: 0,
+        update: function() {
+            this.x -= this.speed; 
+            this.angle += 0.06;   
+            this.y = this.baseY + Math.sin(this.angle) * 25; 
+        },
+        draw: function() {
+            ctx.fillStyle = '#ff3333'; 
+            ctx.fillRect(this.x, this.y, this.width, this.height);
+            ctx.fillStyle = '#ffcc00';
+            ctx.fillRect(this.x + this.width, this.y + 4, 15, this.height - 8);
+        }
+    });
+}
+
+function checkCollision(rect1, rect2) {
+    let r1Height = rect1.isDucking ? rect1.duckHeight : rect1.normalHeight;
+    return rect1.x < rect2.x + rect2.width &&
+           rect1.x + rect1.width > rect2.x &&
+           rect1.y < rect2.y + rect2.height &&
+           rect1.y + r1Height > rect2.y;
+}
+
+function initGame() {
+    score = 0;
+    gameSpeed = 7;
+    obstacles = [];
+    bullets = [];
+    dino.y = dino.baseY;
+    dino.vy = 0;
+    dino.isJumping = false;
+    dino.isDucking = false;
+    obstacleTimer = 0;
+    bulletTimer = 0;
+}
+
+function gameLoop() {
+    if (gameState !== 'PLAYING') return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = '#d3d3d3';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 690);
+    ctx.lineTo(canvas.width, 690);
+    ctx.stroke();
+
+    dino.update();
+    dino.draw();
+
+    score += 1;
+    if (score % 300 === 0 && gameSpeed < 16) {
+        gameSpeed += 0.4;
+    }
+
+    if (score >= 5000) {
+        gameState = 'WIN';
+        statusText.innerText = '恭喜通關！成功突破 5000 分！';
+        endScreen.classList.remove('hidden');
+        return;
+    }
+
+    obstacleTimer++;
+    let minGap = Math.max(60, 120 - gameSpeed * 3); 
+    if (obstacleTimer > minGap + Math.random() * 60) {
+        let bulletInCenter = bullets.some(b => b.x > dino.x - 100 && b.x < canvas.width - 200);
+        if (!bulletInCenter) {
+            if (Math.random() < 0.75) {
+                createCactus();       
+            } else {
+                createPterodactyl();  
+            }
+            obstacleTimer = 0;
+        }
+    }
+
+    bulletTimer++;
+    if (bulletTimer > 250 + Math.random() * 150) {
+        let obstacleAtSpawn = obstacles.some(obs => obs.x > canvas.width - 300);
+        if (!obstacleAtSpawn) {
+            createBullet();
+            bulletTimer = 0;
+        }
+    }
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+        obstacles[i].update();
+        obstacles[i].draw();
+
+        if (checkCollision(dino, obstacles[i])) {
+            gameOver();
+        }
+
+        if (obstacles[i].x < -100) {
+            obstacles.splice(i, 1);
+        }
+    }
+
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        bullets[i].update();
+        bullets[i].draw();
+
+        if (checkCollision(dino, bullets[i])) {
+            gameOver();
+        }
+
+        if (bullets[i].x < -100) { 
+            bullets.splice(i, 1);
+        }
+    }
+
+    ctx.fillStyle = '#535353';
+    ctx.font = 'bold 36px Arial';
+    ctx.textAlign = 'right';
+    ctx.fillText('SCORE: ' + score, canvas.width - 50, 70);
+
+    requestAnimationFrame(gameLoop);
+}
+
+function gameOver() {
+    gameState = 'GAMEOVER';
+    statusText.innerText = '遊戲結束（被擊中了！）';
+    endScreen.classList.remove('hidden');
+}
+
+startBtn.addEventListener('click', function() {
+    startScreen.classList.add('hidden');
+    gameState = 'PLAYING';
+    initGame();
+    gameLoop();
+});
+
+restartBtn.addEventListener('click', function() {
+    endScreen.classList.add('hidden');
+    gameState = 'PLAYING';
+    initGame();
+    gameLoop();
+});
+</script>
+
+</body>
+</html>
